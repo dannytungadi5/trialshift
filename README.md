@@ -41,7 +41,7 @@ The hosted agent runs with its own candidate list, which is not published here f
 - **Correlation is protocol first.** Each task's `msg_id` is recorded, so a reply carrying it is matched to its task. A per-task token in the prompt is the backup, and arrival order is the last resort. Every transcript line says which rule matched, so a weak match is visible instead of hidden. The chat protocol has no reply-to field, so a candidate that answers with a fresh `msg_id` and strips the token can only be matched by order.
 - **Latency points count only when at least one task was actually answered.** Echoing quickly is not working quickly. Speed is 15 of 15 when the slowest reply arrived in under 6 seconds, 10 of 15 when it arrived in under 12 seconds, and 0 otherwise.
 - **No secrets in this code.** The agent reaches candidates with `ctx.send` under its own identity; it needs no API key.
-- **Demo mode:** one trial per requester per day. Production rule: one trial per candidate per day. Switch it with `CONFIG = {"daily_limit_scope": ...}`. The day is the UTC date, so the allowance resets at 00:00 UTC (08:00 WITA), and the check runs before a candidate is picked, so the demo fixture path counts toward the limit too.
+- **Demo mode:** one trial per requester per day. Production rule: one trial per candidate per day. Switch it with `CONFIG = {"daily_limit_scope": ...}`. The day is the UTC date, so the allowance resets at 00:00 UTC (08:00 UTC+8), and the check runs before a candidate is picked, so the demo fixture path counts toward the limit too.
 
 ## Run it locally
 
