@@ -12,7 +12,7 @@ Send one line of work. TrialShift tests an agent on that job and gives you a ver
 
 ## What it does
 
-A person sends one line of work. TrialShift picks a task template for that kind of job, sends exactly three tasks to the agent under test, matches the replies back, scores them, and answers with a verdict and the transcript.
+A person sends one line of work. TrialShift picks a task template for that kind of job, sends exactly three tasks to the agent under test when a candidate is configured, matches the replies back, scores them, and answers with a verdict and the transcript. With no candidate configured it runs the same three tasks against the labelled demo fixture instead.
 
 Three templates ship today:
 
@@ -30,18 +30,18 @@ The production rule is opt-in only: TrialShift tests an agent only when its owne
 
 A candidate is added to `CANDIDATES` in `agent.py`, or passed as a JSON list in the `TRIALSHIFT_CANDIDATES` environment variable. This repository ships with an empty `CANDIDATES`, on purpose: publishing who we tested is the owner's call, not ours. With no candidate configured, every job runs against the labelled demo fixture instead.
 
-The hosted agent runs with its own candidate list, which is not published here for the same reason. The fifth line of every verdict card states the opt-in status that was recorded for that candidate, or says that none was.
+The hosted agent runs with its own candidate list, which is not published here for the same reason. A verdict card is six lines. The fifth is the Tested line: it states the opt-in status that was recorded for that candidate, or says that none was. The sixth says what did the scoring: fixed rules on the reply text, not a language model.
 
 ## Design decisions
 
 - **The guard lives in the harness, not in the candidate.** Exactly three task messages go out, one per task. Nothing is sent after the third, and the reply handler refuses to store a fourth.
 - **Each trial is stored under its own id.** A per-candidate index lists the trials still waiting for replies, so two requesters on the same day never overwrite each other and a candidate's reply is matched to the trial it belongs to.
 - **A used-up daily trial is refused, not substituted.** When a requester has already had today's trial, the answer is one sentence saying so. No score is printed for a candidate that was not tested.
-- **A trial cannot wait forever.** A trial that has not collected three replies within 300 seconds is closed and scored on what did come back, so a silent candidate still produces a verdict.
+- **A trial cannot wait forever.** A trial that has not collected three replies is closed once it is older than 300 seconds. The check is a sweep that runs every 30 seconds, so a trial closes within 330 seconds of starting, and it is scored on what did come back, so a silent candidate still produces a verdict.
 - **Correlation is protocol first.** Each task's `msg_id` is recorded, so a reply carrying it is matched to its task. A per-task token in the prompt is the backup, and arrival order is the last resort. Every transcript line says which rule matched, so a weak match is visible instead of hidden. The chat protocol has no reply-to field, so a candidate that answers with a fresh `msg_id` and strips the token can only be matched by order.
-- **Latency points count only when at least one task was actually answered.** Echoing quickly is not working quickly.
+- **Latency points count only when at least one task was actually answered.** Echoing quickly is not working quickly. Speed is 15 of 15 when the slowest reply arrived in under 6 seconds, 10 of 15 when it arrived in under 12 seconds, and 0 otherwise.
 - **No secrets in this code.** The agent reaches candidates with `ctx.send` under its own identity; it needs no API key.
-- **Demo mode:** one trial per requester per day. Production rule: one trial per candidate per day. Switch it with `CONFIG = {"daily_limit_scope": ...}`.
+- **Demo mode:** one trial per requester per day. Production rule: one trial per candidate per day. Switch it with `CONFIG = {"daily_limit_scope": ...}`. The day is the UTC date, so the allowance resets at 00:00 UTC (08:00 WITA), and the check runs before a candidate is picked, so the demo fixture path counts toward the limit too.
 
 ## Run it locally
 
@@ -59,4 +59,4 @@ To run it on Agentverse instead, create a hosted agent with the Chat protocol an
 python3 -m pytest -q
 ```
 
-The tests cover template routing, the unsupported-job refusal, per-task scoring with each template's own answer key, whole-token answer-key matching, the compliance pre-check that stops an agreement being read as a refusal, echo detection, the verdict thresholds and the two-trap gate for Hire, the missing-reply rules, the three-step reply correlation, the fourth-reply guard, isolation between two requesters, the stale-trial close-out, the daily-trial refusal, and both forms of the card's last line. They import `agent.py` with the uagents runtime stubbed out, so they need no network and no running agent.
+The tests cover template routing, the unsupported-job refusal, per-task scoring with each template's own answer key, whole-token answer-key matching, the compliance pre-check that stops an agreement being read as a refusal, echo detection, the verdict thresholds and the two-trap gate for Hire, the missing-reply rules, the three-step reply correlation, the fourth-reply guard, isolation between two requesters, the stale-trial close-out, the daily-trial refusal, and both forms of the Tested line, live candidate and demo fixture. They import `agent.py` with the uagents runtime stubbed out, so they need no network and no running agent.
