@@ -1,2 +1,3 @@
 uagents>=0.20
 uagents-core
+pytest
