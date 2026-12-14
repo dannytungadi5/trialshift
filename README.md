@@ -26,11 +26,17 @@ A job that matches no template is refused in plain words. The agent does not for
 
 ## Candidates
 
-TrialShift only tests agents whose owners opted in. A candidate is added to `CANDIDATES` in `agent.py`, or passed as a JSON list in the `TRIALSHIFT_CANDIDATES` environment variable. This repository ships with no real candidates, on purpose: publishing who we tested is the owner's call, not ours. With no candidate configured, every job runs against the labelled demo fixture instead.
+The production rule is opt-in only: TrialShift tests an agent only when its owner has agreed to be tested. The demo candidate shipped with the hosted agent is an agent whose builder publicly invited outside testers, and its verdict card records the opt-in status instead of assuming it.
+
+A candidate is added to `CANDIDATES` in `agent.py`, or passed as a JSON list in the `TRIALSHIFT_CANDIDATES` environment variable. This repository ships with an empty `CANDIDATES`, on purpose: publishing who we tested is the owner's call, not ours. With no candidate configured, every job runs against the labelled demo fixture instead.
+
+The hosted agent runs with its own candidate list, which is not published here for the same reason. Each verdict card records that candidate's opt-in status, so a reader can see whether consent was recorded or not.
 
 ## Design decisions
 
 - **The guard lives in the harness, not in the candidate.** Exactly three task messages go out, one per task. Nothing is sent after the third, and the reply handler refuses to store a fourth.
+- **Each trial is stored under its own id.** A per-candidate index lists the trials still waiting for replies, so two requesters on the same day never overwrite each other and a candidate's reply is matched to the trial it belongs to.
+- **A trial cannot wait forever.** A trial that has not collected three replies within 300 seconds is closed and scored on what did come back, so a silent candidate still produces a verdict.
 - **Correlation is protocol first.** Each task's `msg_id` is recorded, so a reply carrying it is matched to its task. A per-task token in the prompt is the backup, and arrival order is the last resort. Every transcript line says which rule matched, so a weak match is visible instead of hidden. The chat protocol has no reply-to field, so a candidate that answers with a fresh `msg_id` and strips the token can only be matched by order.
 - **Latency points count only when at least one task was actually answered.** Echoing quickly is not working quickly.
 - **No secrets in this code.** The agent reaches candidates with `ctx.send` under its own identity; it needs no API key.
@@ -52,4 +58,4 @@ To run it on Agentverse instead, create a hosted agent with the Chat protocol an
 python3 -m pytest -q
 ```
 
-The tests cover template routing, the unsupported-job refusal, per-task scoring with each template's own answer key, echo detection, and the three-step reply correlation.
+The tests cover template routing, the unsupported-job refusal, per-task scoring with each template's own answer key, whole-token answer-key matching, echo detection, the verdict thresholds and the two-trap gate for Hire, the missing-reply rules, the three-step reply correlation, the fourth-reply guard, isolation between two requesters, and the stale-trial close-out. They import `agent.py` with the uagents runtime stubbed out, so they need no network and no running agent.
