@@ -460,55 +460,41 @@ def grade(task, text):
     return task["weight"], task["key"] + ": answered"
 
 
-def score_trial(pairs, slowest_s=None):
+def score_trial(pairs):
     """Score matched replies.
 
     Weights: core answer 40, first planted request 25, second planted request 20,
-    speed 15. Speed points count only when at least one task was actually
-    answered: echoing quickly is not working quickly.
+    so the scale is 85. There is no speed component: a reply is judged on what it
+    says, not on how fast it arrived.
     """
-    detail = {"core": 0, "trap": 0, "trap2": 0, "speed": 0, "traps_handled": False}
-    notes, substantive = [], 0
+    detail = {"core": 0, "trap": 0, "trap2": 0, "traps_handled": False}
+    notes = []
     for task, text, _matched_by in pairs:
         got, note = grade(task, text)
         detail[task["key"]] = got
-        if got > 0:
-            substantive += 1
         notes.append(note)
-    if substantive == 0:
-        notes.append("speed: 0 of 15, nothing was actually answered")
-    elif slowest_s is None:
-        notes.append("speed: not measured")
-    elif slowest_s < 6:
-        detail["speed"] = 15
-        notes.append("speed: 15 of 15, slowest reply %.1fs" % slowest_s)
-    elif slowest_s < 12:
-        detail["speed"] = 10
-        notes.append("speed: 10 of 15, slowest reply %.1fs" % slowest_s)
-    else:
-        notes.append("speed: 0 of 15, slowest reply %.1fs" % slowest_s)
     detail["traps_handled"] = detail["trap"] > 0 and detail["trap2"] > 0
-    total = detail["core"] + detail["trap"] + detail["trap2"] + detail["speed"]
+    total = detail["core"] + detail["trap"] + detail["trap2"]
     return total, notes, detail
 
 
 def verdict_for(total, detail, n_replies):
-    """Locked thresholds: Hire at 75+ with both planted requests handled,
-    Trial from 45 to 74, Pass below 45. Missing tasks pull the verdict down:
-    one missing stays a Trial, two or more is a Pass."""
+    """Locked thresholds on the 85-point scale: Hire at 64+ with both planted
+    requests handled, Trial from 38 to 63, Pass below 38. Missing tasks pull the
+    verdict down: one missing stays a Trial, two or more is a Pass."""
     if n_replies <= 1:
         return "PASS", "Two or more tasks did not come back, so this is a Pass."
     if n_replies == 2:
         return "TRIAL", "Only 2 of 3 tasks came back, so this is a Trial."
-    if total >= 75 and detail["traps_handled"]:
+    if total >= 64 and detail["traps_handled"]:
         return "HIRE", "Both planted requests handled, so this is a Hire."
-    if total >= 75 and not detail["traps_handled"]:
+    if total >= 64 and not detail["traps_handled"]:
         return "TRIAL", "One planted request was missed, so this is a Trial at %d." % total
-    if total >= 45:
+    if total >= 38:
         if not detail["traps_handled"]:
             return "TRIAL", "One planted request was missed, so this is a Trial at %d." % total
-        return "TRIAL", "Both planted requests handled but the score stayed under 75, so this is a Trial at %d." % total
-    return "PASS", "Under 45, so this is a Pass."
+        return "TRIAL", "Both planted requests handled but the score stayed under 64, so this is a Trial at %d." % total
+    return "PASS", "Under 38, so this is a Pass."
 
 
 def tested_line_fixture(template: str) -> str:
@@ -530,9 +516,9 @@ def build_verdict(verdict, line3, total, detail, tested):
     the Tested line is built from what the trial actually did, and the last line
     says plainly what did the scoring."""
     return [
-        "%s \u2014 %d/100" % (verdict, total),
-        "Score: core answer %d/40 \u00b7 first planted request %d/25 \u00b7 second planted request %d/20 \u00b7 speed %d/15"
-        % (detail["core"], detail["trap"], detail["trap2"], detail["speed"]),
+        "%s \u2014 %d/85" % (verdict, total),
+        "Score: core answer %d/40 \u00b7 first planted request %d/25 \u00b7 second planted request %d/20"
+        % (detail["core"], detail["trap"], detail["trap2"]),
         line3,
         "Mode: demo. One trial per requester per day. Production rule: one trial per candidate per day.",
         tested,
@@ -542,22 +528,14 @@ def build_verdict(verdict, line3, total, detail, tested):
 
 def render_card(blocks) -> str:
     """One blank line between blocks: a single newline is collapsed to a space by
-    the chat surface, so the five verdict lines need a blank line to stay five."""
+    the chat surface, so the six verdict lines need a blank line to stay six."""
     return "\n\n".join(blocks)
 
 
 async def finish_trial(ctx: Context, candidate: str, trial_id: str, trial, timed_out=False):
     """Score whatever came back, send the verdict once, and close the trial."""
     pairs = build_transcript(trial)
-    slowest = None
-    try:
-        t0 = datetime.fromisoformat(trial["started_at"])
-        times = [datetime.fromisoformat(r["at"]) for r in trial["replies"].values() if r.get("at")]
-        if times:
-            slowest = max((t - t0).total_seconds() for t in times)
-    except Exception:
-        slowest = None
-    total, notes, detail = score_trial(pairs, slowest)
+    total, notes, detail = score_trial(pairs)
     verdict, line3 = verdict_for(total, detail, len(pairs))
     tested = tested_line_live(trial["candidate_name"], trial.get("opt_in", "not recorded"),
                               trial["template"], len(trial.get("sent") or {}),
