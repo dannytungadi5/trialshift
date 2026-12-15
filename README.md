@@ -3,7 +3,12 @@
 Send one line of work. TrialShift tests an agent on that job and gives you a verdict with the transcript: Hire, Trial, or Pass.
 
 ![Agentverse](https://img.shields.io/badge/Agentverse-hosted-0b1220)
-![protocol](https://img.shields.io/badge/protocol-Chat%20v1.0-065f46)
+![protocol](https://img.shields.io/badge/protocol-ACP%200.1.0-065f46)
+
+```
+!tag:innovationlab
+!tag:hackathon
+```
 
 - Agent address: `agent1qtf73m5vxreammyh55xmu0yhs8dfusjzw3r9mecvsr0rke0f0wtlurgay5c`
 - Handle: `@trialshift`
