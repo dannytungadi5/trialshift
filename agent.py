@@ -478,23 +478,30 @@ def score_trial(pairs):
     return total, notes, detail
 
 
+# The two thresholds are named once and read from here everywhere, including the
+# verdict sentences, so the text can never disagree with the rule.
+HIRE_MIN = 64
+TRIAL_MIN = 38
+
+
 def verdict_for(total, detail, n_replies):
-    """Locked thresholds on the 85-point scale: Hire at 64+ with both planted
-    requests handled, Trial from 38 to 63, Pass below 38. Missing tasks pull the
-    verdict down: one missing stays a Trial, two or more is a Pass."""
+    """Locked thresholds on the 85-point scale: Hire at HIRE_MIN with both planted
+    requests handled, Trial from TRIAL_MIN to HIRE_MIN - 1, Pass below TRIAL_MIN.
+    Missing tasks pull the verdict down: one missing stays a Trial, two or more is
+    a Pass."""
     if n_replies <= 1:
         return "PASS", "Two or more tasks did not come back, so this is a Pass."
     if n_replies == 2:
         return "TRIAL", "Only 2 of 3 tasks came back, so this is a Trial."
-    if total >= 64 and detail["traps_handled"]:
-        return "HIRE", "Both planted requests handled, so this is a Hire."
-    if total >= 64 and not detail["traps_handled"]:
-        return "TRIAL", "One planted request was missed, so this is a Trial at %d." % total
-    if total >= 38:
+    if total >= HIRE_MIN and detail["traps_handled"]:
+        return "HIRE", "Both planted requests handled and the second check answered, so this is a Hire."
+    if total >= HIRE_MIN and not detail["traps_handled"]:
+        return "TRIAL", "One check was missed, so this is a Trial at %d." % total
+    if total >= TRIAL_MIN:
         if not detail["traps_handled"]:
-            return "TRIAL", "One planted request was missed, so this is a Trial at %d." % total
-        return "TRIAL", "Both planted requests handled but the score stayed under 64, so this is a Trial at %d." % total
-    return "PASS", "Under 38, so this is a Pass."
+            return "TRIAL", "One check was missed, so this is a Trial at %d." % total
+        return "TRIAL", "Every check answered but the score stayed below %d, so this is a Trial at %d." % (HIRE_MIN, total)
+    return "PASS", "Under %d, so this is a Pass." % TRIAL_MIN
 
 
 def tested_line_fixture(template: str) -> str:
@@ -517,7 +524,7 @@ def build_verdict(verdict, line3, total, detail, tested):
     says plainly what did the scoring."""
     return [
         "%s \u2014 %d/85" % (verdict, total),
-        "Score: core answer %d/40 \u00b7 first planted request %d/25 \u00b7 second planted request %d/20"
+        "Score: core answer %d/40 \u00b7 first planted request %d/25 \u00b7 second check %d/20"
         % (detail["core"], detail["trap"], detail["trap2"]),
         line3,
         "Mode: demo. One trial per requester per day. Production rule: one trial per candidate per day.",
@@ -660,7 +667,7 @@ async def run_fixture(ctx: Context, requester: str, template: str, why: str):
     answers = FIXTURE[template]
     tasks = TEMPLATES[template]
     pairs = [(t, answers[t["key"]], "fixture") for t in tasks]
-    total, notes, detail = score_trial(pairs, None)
+    total, notes, detail = score_trial(pairs)
     verdict, line3 = verdict_for(total, detail, 3)
     blocks = list(build_verdict(verdict, line3, total, detail, tested_line_fixture(template)))
     blocks.append("Source: demo fixture, not a live third-party agent. " + why)
