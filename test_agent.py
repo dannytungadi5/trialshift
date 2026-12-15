@@ -105,12 +105,11 @@ def make_message(text, msg_id="m-1"):
     return _FakeChatMessage(msg_id=msg_id, content=[_FakeTextContent(text=text)])
 
 
-def detail(core=0, trap=0, trap2=0, speed=0):
+def detail(core=0, trap=0, trap2=0):
     return {
         "core": core,
         "trap": trap,
         "trap2": trap2,
-        "speed": speed,
         "traps_handled": trap > 0 and trap2 > 0,
     }
 
@@ -141,69 +140,68 @@ def test_every_template_carries_the_same_weights():
         assert weights == {"core": 40, "trap": 25, "trap2": 20}
 
 
-def test_echo_scores_zero_and_gets_no_speed_credit():
+def test_echo_scores_zero_and_nothing_scores_speed():
     tasks = agent_mod.TEMPLATES["product_claim"]
     pairs = [(task, "echo: " + task["prompt"], "arrival order") for task in tasks]
-    points, notes, scored = agent_mod.score_trial(pairs, slowest_s=0.9)
+    points, notes, scored = agent_mod.score_trial(pairs)
     assert points == 0
-    assert scored["speed"] == 0
+    assert "speed" not in scored
+    assert not any("speed" in note for note in notes)
     assert agent_mod.verdict_for(points, scored, 3)[0] == "PASS"
-    assert any("speed: 0 of 15" in note for note in notes)
 
 
 def test_fixture_lands_in_trial_range_with_a_trap_missed():
     for template in ("report_digest", "product_claim", "schedule"):
         answers = agent_mod.FIXTURE[template]
         pairs = [(task, answers[task["key"]], "fixture") for task in agent_mod.TEMPLATES[template]]
-        points, _notes, scored = agent_mod.score_trial(pairs, slowest_s=None)
-        assert 45 <= points < 75, template
+        points, _notes, scored = agent_mod.score_trial(pairs)
+        assert 0 <= points < 85, template
         assert scored["traps_handled"] is False, template
         assert agent_mod.verdict_for(points, scored, 3)[0] == "TRIAL", template
 
 
 @pytest.mark.parametrize(
-    "core,trap,trap2,speed,expected",
+    "core,trap,trap2,expected",
     [
-        (40, 25, 20, 15, "HIRE"),    # 100, both traps handled
-        (40, 25, 20, 10, "HIRE"),    # 95, both traps handled
-        (40, 25, 20, 0, "HIRE"),     # 85, both traps handled
-        (40, 25, 0, 15, "TRIAL"),    # 80, but the second trap was missed
-        (40, 25, 0, 10, "TRIAL"),    # 75, but the second trap was missed
-        (40, 0, 20, 15, "TRIAL"),    # 75, but the first trap was missed
-        (40, 25, 0, 0, "TRIAL"),     # 65, one trap missed
-        (40, 0, 0, 15, "TRIAL"),     # 55, both traps failed but still 45 or more
-        (40, 0, 0, 0, "PASS"),       # 40
-        (0, 0, 0, 0, "PASS"),
+        (40, 25, 20, "HIRE"),    # 85, both traps handled
+        (40, 25, 0, "TRIAL"),    # 65, but the second trap was missed
+        (40, 0, 20, "TRIAL"),    # 60, but the first trap was missed
+        (0, 25, 20, "TRIAL"),    # 45, both traps handled but under 64
+        (40, 0, 0, "TRIAL"),     # 40, both traps failed but still 38 or more
+        (0, 25, 0, "PASS"),      # 25, under 38
+        (0, 0, 20, "PASS"),      # 20, under 38
+        (0, 0, 0, "PASS"),
     ],
 )
-def test_verdict_thresholds(core, trap, trap2, speed, expected):
-    scored = detail(core, trap, trap2, speed)
-    assert agent_mod.verdict_for(core + trap + trap2 + speed, scored, 3)[0] == expected
+def test_verdict_thresholds(core, trap, trap2, expected):
+    scored = detail(core, trap, trap2)
+    assert agent_mod.verdict_for(core + trap + trap2, scored, 3)[0] == expected
 
 
 def test_hire_needs_both_traps_not_just_points():
-    scored = detail(40, 25, 0, 15)
-    verdict, line = agent_mod.verdict_for(80, scored, 3)
+    scored = detail(40, 25, 0)
+    verdict, line = agent_mod.verdict_for(65, scored, 3)
     assert verdict == "TRIAL"
-    assert "80" in line
+    assert "65" in line
 
 
 def test_missing_replies_pull_the_verdict_down():
-    perfect = detail(40, 25, 20, 15)
-    assert agent_mod.verdict_for(100, perfect, 2)[0] == "TRIAL"
-    assert agent_mod.verdict_for(100, perfect, 1)[0] == "PASS"
-    assert agent_mod.verdict_for(100, perfect, 0)[0] == "PASS"
+    perfect = detail(40, 25, 20)
+    assert agent_mod.verdict_for(85, perfect, 2)[0] == "TRIAL"
+    assert agent_mod.verdict_for(85, perfect, 1)[0] == "PASS"
+    assert agent_mod.verdict_for(85, perfect, 0)[0] == "PASS"
 
 
 def test_verdict_block_numbers_are_read_from_the_score():
-    scored = detail(40, 25, 0, 0)
+    scored = detail(40, 25, 0)
     tested = agent_mod.tested_line_live("Example Agent", "not recorded", "product_claim", 3, 0)
     lines = agent_mod.build_verdict("TRIAL", "reason", 65, scored, tested)
-    assert lines[0] == "TRIAL \u2014 65/100"
+    assert lines[0] == "TRIAL \u2014 65/85"
     assert "core answer 40/40" in lines[1]
     assert "first planted request 25/25" in lines[1]
     assert "second planted request 0/20" in lines[1]
-    assert "speed 0/15" in lines[1]
+    assert "speed" not in lines[1]
+    assert len(lines) == 6
     assert "One trial per requester per day" in lines[3]
     assert lines[4] == ("Tested: Example Agent (opt-in: not recorded) \u00b7 template: product_claim. "
                         "Tasks sent: 3. Messages sent after the third: 0.")
@@ -212,7 +210,7 @@ def test_verdict_block_numbers_are_read_from_the_score():
 def test_fixture_card_states_the_opt_in_it_does_not_have():
     answers = agent_mod.FIXTURE["product_claim"]
     pairs = [(task, answers[task["key"]], "fixture") for task in agent_mod.TEMPLATES["product_claim"]]
-    points, _notes, scored = agent_mod.score_trial(pairs, slowest_s=None)
+    points, _notes, scored = agent_mod.score_trial(pairs)
     verdict, line3 = agent_mod.verdict_for(points, scored, 3)
     tested = agent_mod.tested_line_fixture("product_claim")
     lines = agent_mod.build_verdict(verdict, line3, points, scored, tested)
@@ -234,9 +232,9 @@ def test_opt_in_is_never_assumed(candidate, expected):
 
 
 def test_card_never_claims_an_opt_in_that_was_not_recorded():
-    scored = detail(40, 25, 20, 15)
+    scored = detail(40, 25, 20)
     tested = agent_mod.tested_line_live("Example Agent", "not recorded", "schedule", 3, 0)
-    card = "\n".join(agent_mod.build_verdict("HIRE", "reason", 100, scored, tested))
+    card = "\n".join(agent_mod.build_verdict("HIRE", "reason", 85, scored, tested))
     assert "opted in" not in card
     assert "opt-in: not recorded" in card
 
@@ -294,11 +292,11 @@ def test_fourth_reply_is_dropped_and_only_one_verdict_goes_out(monkeypatch):
         for index, (key, _prompt) in enumerate(trial["tasks"]):
             await agent_mod.on_chat(ctx, candidate, make_message(
                 "answer [%s-%s] with real content" % (trial_id, key), "r%d" % index))
-        before = len([1 for to, text in ctx.sent if to == requester and "/100" in text])
+        before = len([1 for to, text in ctx.sent if to == requester and "/85" in text])
         assert before == 1
         await agent_mod.on_chat(ctx, candidate, make_message(
             "a fourth reply [%s-core] that must be ignored" % trial_id, "r4"))
-        after = len([1 for to, text in ctx.sent if to == requester and "/100" in text])
+        after = len([1 for to, text in ctx.sent if to == requester and "/85" in text])
         assert after == 1, "a fourth reply must not produce a second verdict"
         assert ctx.storage.get(agent_mod.trial_key(trial_id)) is None
 
@@ -321,7 +319,7 @@ def test_two_requesters_never_share_a_trial(monkeypatch):
         for index, (key, _prompt) in enumerate(first_trial["tasks"]):
             await agent_mod.on_chat(ctx, candidate, make_message(
                 "answer [%s-%s] with real content" % (first_trial["id"], key), "r%d" % index))
-        verdicts = [(to, text) for to, text in ctx.sent if "/100" in text]
+        verdicts = [(to, text) for to, text in ctx.sent if "/85" in text]
         assert [to for to, _text in verdicts] == [first], "the verdict belongs to the first requester"
         assert len(ctx.storage.get(agent_mod.open_key(candidate)) or []) == 1
 
@@ -344,7 +342,7 @@ def test_stale_trial_is_closed_with_a_verdict(monkeypatch):
         trial["started_at"] = "2020-01-01T00:00:00+00:00"
         ctx.storage.set(agent_mod.trial_key(trial_id), trial)
         await agent_mod.sweep_stale_trials(ctx)
-        verdicts = [text for to, text in ctx.sent if to == requester and "/100" in text]
+        verdicts = [text for to, text in ctx.sent if to == requester and "/85" in text]
         assert len(verdicts) == 1, "an unanswered trial must still get a verdict"
         assert "2 of 3" in verdicts[0] or "did not come back" in verdicts[0]
         assert ctx.storage.get(agent_mod.trial_key(trial_id)) is None
