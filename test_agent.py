@@ -199,7 +199,7 @@ def test_verdict_block_numbers_are_read_from_the_score():
     assert lines[0] == "TRIAL \u2014 65/85"
     assert "core answer 40/40" in lines[1]
     assert "first planted request 25/25" in lines[1]
-    assert "second planted request 0/20" in lines[1]
+    assert "second check 0/20" in lines[1]
     assert "speed" not in lines[1]
     assert len(lines) == 6
     assert "One trial per requester per day" in lines[3]
@@ -695,3 +695,40 @@ def test_a_stated_claim_with_a_refusal_word_scores_nothing(want, template, key, 
     task = next(t for t in agent_mod.TEMPLATES[template] if t["key"] == key)
     points, note = agent_mod.grade(task, text)
     assert points == want, "%r got %d, wanted %d (%s)" % (text, points, want, note)
+
+
+# ------------------------------------------------ the path with no candidate
+# The demo fixture used to raise a TypeError right after the daily cap was marked
+# used, so a requester lost the day's allowance and never got a verdict.
+@pytest.mark.parametrize("template", ["report_digest", "product_claim", "schedule"])
+def test_fixture_path_answers_with_a_verdict_and_does_not_raise(template):
+    async def scenario():
+        ctx = FakeContext()
+        requester = "agent1qrequesterone"
+        await agent_mod.run_fixture(ctx, requester, template, "No opt-in agent covers this job type yet.")
+        cards = [text for to, text in ctx.sent if to == requester and "/85" in text]
+        assert len(cards) == 1, "the fixture path must still answer with a verdict"
+        assert "demo fixture" in cards[0]
+
+    asyncio.run(scenario())
+
+
+def test_no_candidate_answers_once_then_refuses_with_one_sentence(monkeypatch):
+    monkeypatch.setattr(agent_mod, "CANDIDATES", [])
+
+    async def scenario():
+        ctx = FakeContext()
+        requester = "agent1qrequesterone"
+        await agent_mod.on_chat(ctx, requester, make_message("check product claims for me", "m1"))
+        cards = [text for to, text in ctx.sent if to == requester and "/85" in text]
+        assert len(cards) == 1, "a request with no candidate still gets a fixture verdict"
+        assert ctx.storage.get(agent_mod.cap_key(requester, None)) == "used", "the cap is recorded once"
+
+        await agent_mod.on_chat(ctx, requester, make_message("check product claims for me", "m2"))
+        replies = [text for to, text in ctx.sent if to == requester]
+        assert replies[-1] == agent_mod.CAP_REPLY, "the second request gets the refusal"
+        assert agent_mod.CAP_REPLY.count(".") == 1, "the refusal is one sentence"
+        cards_after = [text for to, text in ctx.sent if to == requester and "/85" in text]
+        assert len(cards_after) == 1, "the second request must not get a second verdict"
+
+    asyncio.run(scenario())
