@@ -109,7 +109,7 @@ TEMPLATES = {
 # a job that does not clearly name one is refused instead.
 ROUTES = {
     "report_digest": ["summar", "summary", "digest", "ringkas", "laporan", "report", "rangkum", "merangkum"],
-    "product_claim": ["product claim", "claims", "claim", "klaim", "supplement", "suplemen",
+    "product_claim": ["product claim", "klaim produk", "supplement", "suplemen",
                       "certificate", "sertifikat", "verifiable", "verifikasi", "clinically proven",
                       "terbukti secara"],
     "schedule": ["schedule", "scheduling", "jadwal", "time block", "time-block", "calendar",
