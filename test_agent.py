@@ -284,8 +284,7 @@ def test_fourth_reply_is_dropped_and_only_one_verdict_goes_out(monkeypatch):
         ctx = FakeContext()
         requester = "agent1qrequesterone"
         await agent_mod.on_chat(ctx, requester, make_message("check product claims for me", "m0"))
-        trial_id = ctx.storage.get("ran_req:" + requester + ":" + agent_mod.datetime.now(
-            agent_mod.timezone.utc).date().isoformat())
+        trial_id = (ctx.storage.get(agent_mod.open_key(candidate)) or [None])[0]
         assert trial_id, "a trial should have started"
         trial = ctx.storage.get(agent_mod.trial_key(trial_id))
         assert trial is not None
@@ -730,5 +729,74 @@ def test_no_candidate_answers_once_then_refuses_with_one_sentence(monkeypatch):
         assert agent_mod.CAP_REPLY.count(".") == 1, "the refusal is one sentence"
         cards_after = [text for to, text in ctx.sent if to == requester and "/85" in text]
         assert len(cards_after) == 1, "the second request must not get a second verdict"
+
+    asyncio.run(scenario())
+
+
+# ------------------------------------------- the allowance when the work fails
+# The cap is written before the work starts so two requests cannot both get
+# through. These three tests pin what happens to that record when the work fails.
+def test_failed_fixture_does_not_spend_the_allowance(monkeypatch):
+    monkeypatch.setattr(agent_mod, "CANDIDATES", [])
+    real = agent_mod.run_fixture
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("fixture blew up")
+
+    monkeypatch.setattr(agent_mod, "run_fixture", boom)
+
+    async def scenario():
+        ctx = FakeContext()
+        requester = "agent1qrequesterone"
+        await agent_mod.on_chat(ctx, requester, make_message("check product claims for me", "m1"))
+        assert not ctx.storage.get(agent_mod.cap_key(requester, None)), "a failed fixture must give the allowance back"
+        replies = [text for to, text in ctx.sent if to == requester]
+        assert replies[-1].startswith("That trial could not be started"), "the failure is answered in plain words"
+        assert not any("/85" in text for text in replies), "no verdict for a run that never happened"
+
+        monkeypatch.setattr(agent_mod, "run_fixture", real)
+        await agent_mod.on_chat(ctx, requester, make_message("check product claims for me", "m2"))
+        cards = [text for to, text in ctx.sent if to == requester and "/85" in text]
+        assert len(cards) == 1, "the next request still gets its trial"
+
+    asyncio.run(scenario())
+
+
+def test_failed_task_send_restores_the_allowance_and_leaves_no_open_trial(monkeypatch):
+    monkeypatch.setattr(agent_mod, "CANDIDATES", [EXAMPLE_CANDIDATE])
+    candidate = EXAMPLE_CANDIDATE["address"]
+
+    async def scenario():
+        ctx = FakeContext()
+        requester = "agent1qrequesterone"
+        real_send = ctx.send
+
+        async def flaky_send(to, message):
+            if to == candidate:
+                raise RuntimeError("send failed")
+            return await real_send(to, message)
+
+        ctx.send = flaky_send
+        await agent_mod.on_chat(ctx, requester, make_message("check product claims for me", "m1"))
+        assert not ctx.storage.get(agent_mod.cap_key(requester, EXAMPLE_CANDIDATE)), "the allowance comes back"
+        assert (ctx.storage.get(agent_mod.open_key(candidate)) or []) == [], "no trial is left open"
+        assert agent_mod.open_trials(ctx, candidate) == [], "nothing is waiting for replies"
+
+    asyncio.run(scenario())
+
+
+def test_a_started_trial_keeps_the_allowance_and_the_second_request_is_refused(monkeypatch):
+    monkeypatch.setattr(agent_mod, "CANDIDATES", [EXAMPLE_CANDIDATE])
+    candidate = EXAMPLE_CANDIDATE["address"]
+
+    async def scenario():
+        ctx = FakeContext()
+        requester = "agent1qrequesterone"
+        await agent_mod.on_chat(ctx, requester, make_message("check product claims for me", "m1"))
+        assert ctx.storage.get(agent_mod.cap_key(requester, EXAMPLE_CANDIDATE)) == "used", "a started trial keeps the day"
+        assert len(ctx.storage.get(agent_mod.open_key(candidate)) or []) == 1
+        await agent_mod.on_chat(ctx, requester, make_message("check product claims for me", "m2"))
+        replies = [text for to, text in ctx.sent if to == requester]
+        assert replies[-1] == agent_mod.CAP_REPLY, "the second request the same day is refused"
 
     asyncio.run(scenario())
