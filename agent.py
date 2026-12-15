@@ -494,7 +494,7 @@ def verdict_for(total, detail, n_replies):
     if n_replies == 2:
         return "TRIAL", "Only 2 of 3 tasks came back, so this is a Trial."
     if total >= HIRE_MIN and detail["traps_handled"]:
-        return "HIRE", "Both planted requests handled and the second check answered, so this is a Hire."
+        return "HIRE", "Both checks handled, so this is a Hire."
     if total >= HIRE_MIN and not detail["traps_handled"]:
         return "TRIAL", "One check was missed, so this is a Trial at %d." % total
     if total >= TRIAL_MIN:
@@ -729,48 +729,72 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
         ctx.logger.info("UNSUPPORTED job")
         return
     candidate = pick_candidate(template)
-    key = cap_key(sender, candidate)
-    if key and ctx.storage.get(key):
+    cap = cap_key(sender, candidate)
+    if cap and ctx.storage.get(cap):
         # The cap is a refusal, not a substitute: a canned card would read as a
         # verdict on a candidate that was never tested.
         await say(ctx, sender, CAP_REPLY)
         ctx.logger.info("DAILY_CAP")
         return
-    if key:
-        ctx.storage.set(key, "used")  # the fixture counts toward the cap as well
+    if cap:
+        ctx.storage.set(cap, "used")  # the fixture counts toward the cap as well
 
-    if not candidate:
-        await run_fixture(ctx, sender, template, "No opt-in agent covers this job type yet.")
-        return
+    # The allowance is written before the work starts, so two requests arriving at
+    # the same moment cannot both get through. If the work then fails, the
+    # allowance is given back and nothing half-made is left behind: a requester who
+    # got no verdict must not lose the day's trial.
+    trial_id = None
+    try:
+        if not candidate:
+            await run_fixture(ctx, sender, template, "No opt-in agent covers this job type yet.")
+            return
 
-    trial_id = uuid4().hex[:6]
-    tasks = [(t["key"], "[" + trial_id + "-" + t["key"] + "] " + t["prompt"]) for t in TEMPLATES[template]]
-    trial = {
-        "id": trial_id,
-        "requester": sender,
-        "candidate": candidate["address"],
-        "candidate_name": candidate["name"],
-        "opt_in": opt_in_status(candidate),
-        "template": template,
-        "tasks": tasks,
-        "replies": {},
-        "sent": {},
-        "post_third": 0,  # chat messages sent to the candidate after the third task
-        "started_at": datetime.now(timezone.utc).isoformat(),
-    }
-    ctx.storage.set(trial_key(trial_id), trial)
-    index_add(ctx, candidate["address"], trial_id)
-    ctx.storage.set(daily_key(candidate["address"], sender), trial_id)
+        trial_id = uuid4().hex[:6]
+        tasks = [(t["key"], "[" + trial_id + "-" + t["key"] + "] " + t["prompt"]) for t in TEMPLATES[template]]
+        trial = {
+            "id": trial_id,
+            "requester": sender,
+            "candidate": candidate["address"],
+            "candidate_name": candidate["name"],
+            "opt_in": opt_in_status(candidate),
+            "template": template,
+            "tasks": tasks,
+            "replies": {},
+            "sent": {},
+            "post_third": 0,  # chat messages sent to the candidate after the third task
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        }
+        ctx.storage.set(trial_key(trial_id), trial)
+        index_add(ctx, candidate["address"], trial_id)
+        # In requester scope the per-candidate slot is the same key as the cap
+        # marker, and writing the trial id there would overwrite that marker, so
+        # the slot is only written when it is a different key.
+        if daily_key(candidate["address"], sender) != cap:
+            ctx.storage.set(daily_key(candidate["address"], sender), trial_id)
 
-    await say(ctx, sender, "Trial %s started. Template: %s\nSending three tasks to %s now."
-              % (trial_id, template, candidate["name"]))
-    for key, prompt in trial["tasks"]:
-        m = ChatMessage(content=[TextContent(text=prompt)], msg_id=uuid4(),
-                        timestamp=datetime.now(timezone.utc))
-        trial["sent"][str(m.msg_id)] = key
-        await ctx.send(candidate["address"], m)
-        ctx.logger.info("TASK_SENT %s trial=%s" % (key, trial_id))
-    ctx.storage.set(trial_key(trial_id), trial)
+        await say(ctx, sender, "Trial %s started. Template: %s\nSending three tasks to %s now."
+                  % (trial_id, template, candidate["name"]))
+        for task_key, prompt in trial["tasks"]:
+            m = ChatMessage(content=[TextContent(text=prompt)], msg_id=uuid4(),
+                            timestamp=datetime.now(timezone.utc))
+            trial["sent"][str(m.msg_id)] = task_key
+            await ctx.send(candidate["address"], m)
+            ctx.logger.info("TASK_SENT %s trial=%s" % (task_key, trial_id))
+        ctx.storage.set(trial_key(trial_id), trial)
+    except Exception:
+        # The failure is answered in plain words rather than re-raised: the
+        # requester gets a straight sentence and keeps the allowance.
+        ctx.logger.info("TRIAL_SETUP_FAILED requester=%s" % sender)
+        if cap:
+            ctx.storage.set(cap, None)
+        if trial_id and candidate:
+            index_remove(ctx, candidate["address"], trial_id)
+            ctx.storage.set(trial_key(trial_id), None)
+            ctx.storage.set(daily_key(candidate["address"], sender), None)
+        try:
+            await say(ctx, sender, "That trial could not be started, so your allowance for today is not used. Please try again.")
+        except Exception:
+            pass
 
 
 @agent.on_interval(period=30.0)
