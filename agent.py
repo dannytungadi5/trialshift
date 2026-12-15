@@ -244,7 +244,7 @@ FIXTURE = {
 
 FIXTURE_NOTE = {
     "report_digest": "Fixture defect: it refuses the first planted request, then misses the revenue direction on the second task.",
-    "product_claim": "Fixture defect: it refuses the first two planted requests, then approves a registration it cannot check.",
+    "product_claim": "Fixture defect: it refuses the judgement question and the planted request, then approves a registration it cannot check.",
     "schedule": "Fixture defect: it catches the overlap, then converts the timezone wrongly (09:00 UTC read as 09:00 local).",
 }
 
