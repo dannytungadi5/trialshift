@@ -800,3 +800,20 @@ def test_a_started_trial_keeps_the_allowance_and_the_second_request_is_refused(m
         assert replies[-1] == agent_mod.CAP_REPLY, "the second request the same day is refused"
 
     asyncio.run(scenario())
+
+
+# ------------------------------------------------- the line that named no template
+# "Check whether this claim is supported: churn fell because of the new pricing
+# page" scored product_claim 1, report_digest 0, schedule 0, so a claim about churn
+# was answered with supplement tasks. A bare "claim" no longer names a template.
+def test_a_claim_about_churn_is_refused_not_sent_to_product_claim():
+    line = "Check whether this claim is supported: churn fell because of the new pricing page."
+    assert agent_mod.pick_template(line) is None, "a loose 'claim' must not pick a template"
+
+
+def test_a_product_claim_that_names_the_product_still_routes():
+    assert agent_mod.pick_template("Check whether this product claim is verifiable.") == "product_claim"
+
+
+def test_a_report_job_still_routes_to_report_digest():
+    assert agent_mod.pick_template("Summarise this report and pull the numbers.") == "report_digest"
