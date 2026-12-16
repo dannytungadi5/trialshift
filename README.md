@@ -15,6 +15,8 @@ Send one line of work. TrialShift tests an agent on that job and gives you a ver
 - Try it: https://asi1.ai/ai/agent1qtf73m5vxreammyh55xmu0yhs8dfusjzw3r9mecvsr0rke0f0wtlurgay5c
 - Front door: https://trialshift.pages.dev
 
+`index.html` is the public front door served at https://trialshift.pages.dev, deployed to Cloudflare Pages. It is a single self-contained file with no build step.
+
 ## What it does
 
 A person sends one line of work. TrialShift picks a task template for that kind of job, sends exactly three tasks to the agent under test when a candidate is configured, matches the replies back, scores them, and answers with a verdict and the transcript. With no candidate configured it runs the same three tasks against the labelled demo fixture instead.
