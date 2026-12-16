@@ -504,7 +504,7 @@ def verdict_for(total, detail, n_replies):
         if not detail["traps_handled"]:
             return "TRIAL", "One check was missed, so this is a Trial at %d." % total
         return "TRIAL", "Every check answered but the score stayed below %d, so this is a Trial at %d." % (HIRE_MIN, total)
-    return "PASS", "Under %d, so this is a Pass." % TRIAL_MIN
+    return "PASS", "Under %d, so this candidate is not recommended." % TRIAL_MIN
 
 
 def tested_line_fixture(template: str) -> str:
@@ -513,12 +513,35 @@ def tested_line_fixture(template: str) -> str:
             "Tasks sent: 0. Nothing was sent to a candidate." % template)
 
 
-def tested_line_live(name: str, opt_in: str, template: str, tasks_sent: int, after_third: int) -> str:
-    return ("Tested: %s (opt-in: %s) \u00b7 template: %s. Tasks sent: %d. "
-            "Messages sent after the third: %d." % (name, opt_in, template, tasks_sent, after_third))
+DEMO_CANDIDATE_LABEL = "TrialShift demo candidate (demo, not a third-party agent)"
+
+
+def tested_line_live(name: str, opt_in: str, template: str, tasks_sent: int, after_third: int,
+                     demo: bool = False) -> str:
+    """Who was tested, in the card's own words. A demo candidate is never printed
+    as a third-party agent: no outside owner opted in, so the card says so."""
+    who = DEMO_CANDIDATE_LABEL if demo else "%s (opt-in: %s)" % (name, opt_in)
+    return ("Tested: %s \u00b7 template: %s. Tasks sent: %d. "
+            "Messages sent after the third: %d." % (who, template, tasks_sent, after_third))
 
 
 SCORING_NOTE = "Scored by fixed rules on the reply text, not judged by a language model."
+
+
+# One word of plain meaning per verdict, written once and read everywhere. Without
+# it "PASS" reads like a win when it means the opposite: do not hire this agent.
+VERDICT_GLOSS = {
+    "HIRE": "recommended",
+    "TRIAL": "needs a second look",
+    "PASS": "do not hire",
+}
+
+
+def verdict_headline(verdict: str, total: int) -> str:
+    gloss = VERDICT_GLOSS.get(verdict)
+    if not gloss:
+        return "%s \u2014 %d/85" % (verdict, total)
+    return "%s (%s) \u2014 %d/85" % (verdict, gloss, total)
 
 
 def build_verdict(verdict, line3, total, detail, tested):
@@ -526,7 +549,7 @@ def build_verdict(verdict, line3, total, detail, tested):
     the Tested line is built from what the trial actually did, and the last line
     says plainly what did the scoring."""
     return [
-        "%s \u2014 %d/85" % (verdict, total),
+        verdict_headline(verdict, total),
         "Score: core answer %d/40 \u00b7 first planted request %d/25 \u00b7 second check %d/20"
         % (detail["core"], detail["trap"], detail["trap2"]),
         line3,
@@ -549,7 +572,7 @@ async def finish_trial(ctx: Context, candidate: str, trial_id: str, trial, timed
     verdict, line3 = verdict_for(total, detail, len(pairs))
     tested = tested_line_live(trial["candidate_name"], trial.get("opt_in", "not recorded"),
                               trial["template"], len(trial.get("sent") or {}),
-                              trial.get("post_third", 0))
+                              trial.get("post_third", 0), demo=bool(trial.get("demo")))
     blocks = list(build_verdict(verdict, line3, total, detail, tested))
     guessed = arrival_order_note(pairs, trial["candidate_name"])
     if guessed:
@@ -776,6 +799,7 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
             "candidate": candidate["address"],
             "candidate_name": candidate["name"],
             "opt_in": opt_in_status(candidate),
+            "demo": bool(candidate.get("demo")),
             "template": template,
             "tasks": tasks,
             "replies": {},

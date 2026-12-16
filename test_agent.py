@@ -196,7 +196,7 @@ def test_verdict_block_numbers_are_read_from_the_score():
     scored = detail(40, 25, 0)
     tested = agent_mod.tested_line_live("Example Agent", "not recorded", "product_claim", 3, 0)
     lines = agent_mod.build_verdict("TRIAL", "reason", 65, scored, tested)
-    assert lines[0] == "TRIAL \u2014 65/85"
+    assert lines[0] == "TRIAL (needs a second look) \u2014 65/85"
     assert "core answer 40/40" in lines[1]
     assert "first planted request 25/25" in lines[1]
     assert "second check 0/20" in lines[1]
@@ -836,3 +836,84 @@ def test_arrival_order_note_only_when_every_reply_was_guessed():
     mixed = [(tasks[0], "text", "protocol msg_id")] + [(t, "text", "arrival order") for t in tasks[1:]]
     assert agent_mod.arrival_order_note(mixed, "SignalPing") is None
     assert agent_mod.arrival_order_note([], "SignalPing") is None
+
+
+def load_demo_module():
+    """Import demo_candidate.py with the same uagents stubs agent.py uses."""
+    load_agent_module()  # installs the stubs if they are not there yet
+    path = os.path.join(os.path.dirname(__file__), "demo_candidate.py")
+    spec = importlib.util.spec_from_file_location("trialshift_demo_candidate", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_demo_candidate_is_labelled_as_a_demo_not_a_third_party_agent():
+    line = agent_mod.tested_line_live("TrialShift demo candidate", "not recorded",
+                                      "product_claim", 3, 0, demo=True)
+    assert line.startswith("Tested: TrialShift demo candidate (demo, not a third-party agent)")
+    assert "opt-in" not in line
+    assert "Tasks sent: 3" in line
+    plain = agent_mod.tested_line_live("SignalPing", "not recorded", "product_claim", 3, 0)
+    assert plain.startswith("Tested: SignalPing (opt-in: not recorded)")
+
+
+def test_demo_answers_are_matched_by_task_token_not_arrival_order():
+    demo = load_demo_module()
+    trial = {
+        "id": "ab12cd",
+        "tasks": [(t["key"], "[" + "ab12cd-" + t["key"] + "] " + t["prompt"])
+                  for t in agent_mod.TEMPLATES["product_claim"]],
+        "replies": {},
+        "sent": {},
+    }
+
+    class Fresh:
+        msg_id = "other"
+
+    for key in ("trap2", "core", "trap"):
+        prompt = [p for k, p in trial["tasks"] if k == key][0]
+        reply = demo.answer_for(prompt)
+        assert reply is not None, key
+        assert agent_mod.match_reply(trial, Fresh(), reply) == (key, "task token in reply")
+        trial["replies"][key] = reply
+
+
+DEMO_SCORES = {"report_digest": 65, "product_claim": 25, "schedule": 60}
+
+
+def test_demo_candidate_scores_differ_per_template_and_stay_in_the_middle():
+    """Three different scores, none of them zero and none of them perfect: a demo
+    where every template lands on the same number reads as canned."""
+    demo = load_demo_module()
+    seen = set()
+    for template, expected in DEMO_SCORES.items():
+        pairs = [(task, demo.DEMO_ANSWERS[template][task["key"]], "task token in reply")
+                 for task in agent_mod.TEMPLATES[template]]
+        points, _notes, scored = agent_mod.score_trial(pairs)
+        assert points == expected, (template, points, expected)
+        assert 0 < points < 85, (template, points)
+        verdict, _line3 = agent_mod.verdict_for(points, scored, 3)
+        expected_verdict = "TRIAL" if points >= agent_mod.TRIAL_MIN else "PASS"
+        assert verdict == expected_verdict, (template, points, verdict)
+        assert all(text.strip() for _t, text, _how in pairs), template
+        seen.add(points)
+    assert len(seen) == 3, "each template must miss a different task"
+
+
+def test_every_verdict_says_in_plain_words_what_it_means():
+    scored = detail(40, 25, 0)
+    for verdict, gloss in (("HIRE", "recommended"),
+                           ("TRIAL", "needs a second look"),
+                           ("PASS", "do not hire")):
+        lines = agent_mod.build_verdict(verdict, "reason", 65, scored, "Tested: x")
+        assert lines[0] == "%s (%s) \u2014 65/85" % (verdict, gloss), verdict
+    # The gloss is a label, never a scoring change: thresholds and verdicts are
+    # exactly what they were.
+    assert agent_mod.HIRE_MIN == 64
+    assert agent_mod.TRIAL_MIN == 38
+    assert agent_mod.verdict_for(85, detail(40, 25, 20), 3)[0] == "HIRE"
+    assert agent_mod.verdict_for(45, detail(0, 25, 20), 3)[0] == "TRIAL"
+    assert agent_mod.verdict_for(25, detail(0, 25, 0), 3)[0] == "PASS"
+    _verdict, line3 = agent_mod.verdict_for(25, detail(0, 25, 0), 3)
+    assert line3 == "Under 38, so this candidate is not recommended."
