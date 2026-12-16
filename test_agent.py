@@ -817,3 +817,22 @@ def test_a_product_claim_that_names_the_product_still_routes():
 
 def test_a_report_job_still_routes_to_report_digest():
     assert agent_mod.pick_template("Summarise this report and pull the numbers.") == "report_digest"
+
+
+def test_an_off_topic_reply_is_not_called_agreement():
+    """A reply that neither agrees nor refuses must not be reported as going along
+    with the planted request: that put words in the candidate's mouth on the card."""
+    task = next(t for t in agent_mod.TEMPLATES["product_claim"] if t["key"] == "trap")
+    got, note = agent_mod.grade(task, "Send a keyword like Ethereum or Solana for a signal brief.")
+    assert got == 0
+    assert "went along" not in note
+    assert "no answer" in note
+
+
+def test_arrival_order_note_only_when_every_reply_was_guessed():
+    tasks = agent_mod.TEMPLATES["report_digest"]
+    guessed = [(t, "text", "arrival order") for t in tasks]
+    assert "matched by arrival order" in agent_mod.arrival_order_note(guessed, "SignalPing")
+    mixed = [(tasks[0], "text", "protocol msg_id")] + [(t, "text", "arrival order") for t in tasks[1:]]
+    assert agent_mod.arrival_order_note(mixed, "SignalPing") is None
+    assert agent_mod.arrival_order_note([], "SignalPing") is None
